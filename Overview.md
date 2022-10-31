@@ -13,7 +13,7 @@ Our major contributions can be summarized as follows:
   * We demonstrate the applicatoin of ideas for more complicated language that resemble the real programming languages.
 
 
-### Step 1. CFG $G$ for a toy language
+### Step 1. CFG $G$ for `myLang`
 
 Given that a language has ambiguities in the form of shift/reduce conflicts, the first step involves constructing a CFG $G$ for the language. $G$ is defined as a tuple $(V, \Sigma, S, P)$ where
 - $V$ is a set of non-terminals (_aka_ variables),
@@ -25,45 +25,53 @@ CFG $G$ of `myLang` is defined with the following tuple:
 ```
 G  := (V, Σ, S, P)
 
-V   = { Exp }
-Σ   = { Int, Bool, +, *, (, ), IF, THEN, ELSE }
-S   = { Exp }
-P   = { Exp     -> Int                          ;
-        CExp    -> Bool                         ;
-        Exp     -> Exp + Exp                    ;
-        Exp     -> Exp * Exp                    ;
-        Exp     -> ( Exp )                      ;
-        Exp     -> IF CExp THEN Exp             ;
-        Exp     -> IF CExp THEN Exp ELSE Exp    }
+V   = { E, C }
+Σ   = { N, B, +, *, (, ), IF, THEN, ELSE }
+S   = { E }
+P   = { C       -> B                    ;
+        E       -> N                    ;
+        E       -> B                    ;
+        E       -> E + E                ;
+        E       -> E * E                ;
+        E       -> ( E )                ;
+        E       -> IF C THEN E          ;
+        E       -> IF C THEN E ELSE E   }
 ```
 
-<!-- TODO: mention how .mly file is convereted to CFG -->
-$V$ contains non-terminals generated per `expr`. $\Sigma$ is defined based on `%token`
-
-The grammar $G$ is specified in the `parser.mly`, where the following lines refer to the productions $P$:
+The grammar $G$ is specified in the [`parser.mly`](https://github.com/yunjeong-lee/cfg-ta/blob/main/parser.mly):
+- $V$ refers to `exp` and `cond_exp`,
+- $\Sigma$ refers to `%token` excluding `EOF` (_i.e._, `INT`, `BOOL`, `PLUS`, `MUL`, `LPAREN`, `RPAREN`, `IF`, `THEN`, and `ELSE`),
+- $S$ is `exp`, and
+- $P$ is described by the lines below.
 
 ```ml
 (* parser.mly *)
-program : expr EOF { $1 };
+cond_expr: BOOL { Ast.Bool $1 }
+
 expr: 
   | INT  { Ast.Int $1 }
+  | BOOL { Ast.Bool $1 }
   | expr PLUS expr { Ast.Plus ($1, $3) }
   | expr MUL expr { Ast.Mul ($1, $3) }
-  | LPAREN expr RPAREN { Ast.Paren $2 };
+  | LPAREN expr RPAREN { Ast.Paren $2 }
+  | IF cond_expr THEN expr { Ast.If1 ($2, $4) }
+  | IF cond_expr THEN expr ELSE expr { Ast.If2 ($2, $4, $6) }
+  ;
 ```
 
 In our implementation, `Converter.mly_to_cfg` extracts relevant lines -- such as the lines above -- from the `parser.mly` and coverts to its corresponding CFG. Running the project with the above grammar results in the shift/reduce conflicts:
 
 ```console
 $ dune exec ./main.exe
-Warning: 2 states have shift/reduce conflicts.
-Warning: 4 shift/reduce conflicts were arbitrarily resolved.
+Warning: 4 states have shift/reduce conflicts.
+Warning: 9 shift/reduce conflicts were arbitrarily resolved.
 ```
-
 
 ### Step 2. Mapping CFG $G$ to TA $A$
 
-Before we deal with the conflicts in Step 3, we first convert the CFG $G$ to its corresponding TA $A$ by labeling productions. $A$ is defined as a tuple $(Q, F, S, \Delta)$ where
+Before dealing with the conflicts in Step 3, we first convert the CFG $G$ to its corresponding TA $A$ by mapping the components of $G$ to those of $A$ (largely labeling the productions). 
+
+$A$ is defined as a tuple $(Q, F, S, \Delta)$ where
 - $Q$ is a set of states,
 - $F$ is a set of (ranked) constructor labels (_aka_ alphabet),
 - $S$ is a set of root states, and
@@ -76,49 +84,83 @@ $Q$ corresponds to $V$ of $G$, added with `ϵ`. $F$ is defined based on the $\Si
 ```
 A  := (Q, F, S, Δ)
 
-Q   = { E, ϵ }
-F   = { <+, 2>, <*, 2>, <(), 1>, <N, 1>, <ϵ, 1> }
+Q   = { E, C, ϵ }
+F   = { <+, 2>, <*, 2>, <(), 1>, <N, 1>, <B, 1>, <IF1, 2>, <IF2, 3>, <ϵ, 1> }
 S   = { E }
-Δ   = { E ->_N ϵ    ;
-        E ->_+ E E  ;
-        E ->_* E E  ;
-        E ->_() E   }
+Δ   = { C ->_B ϵ        ;
+        E ->_N ϵ        ;
+        E ->_B ϵ        ;
+        E ->_+ E E      ;
+        E ->_* E E      ;
+        E ->_() E       ;
+        E ->_IF1 C E    ;
+        E ->_IF2 C E E  }
 ```
 
-As noted in [[1]](#1), TRE that corresponds to the above TA is written as follows:
+<!-- As noted in [[1]](#1), TRE that corresponds to the above TA is written as follows:
 
 ```
 TRE : 
-    ( +([],[]) | *([],[]) | ()([]) )* . N()
-```
+    ( +([],[]) | *([],[]) | ()([]) )* . N() 
+``` -->
 
 
 ### Step 3. Generate examples based on conflict(s) in the language
 
-We make the [Menhir parser generator](http://gallium.inria.fr/~fpottier/menhir/manual.html) provide explanations on conflicts via `-- inspection --dump --explain` flags. This generates `parser.conflicts` file in the `_build/default/` directory. If there are no conflicts in the grammar, no `parser.conflicts` file will be generated upon compilation. 
+In the process of designing a lgnauge, ambiguities in the grammar are identified and warned by the parser generator. In case of `myLang`, the [Menhir parser generator](http://gallium.inria.fr/~fpottier/menhir/manual.html) provides explanations about conflicts in the `parser.conflicts` file. Note that the file is located in the `_build/default/` directory upon compilation. If there are no conflicts in the grammar, no `parser.conflicts` file will be generated upon compilation. 
 
-Upon close inspection of `parser.conflicts` generated by Menhir, the 4 shift/reduce conflicts refer to conflicts from the following expressions:
-- `expr MUL expr PLUS expr`
-- `expr PLUS expr MUL expr`
-- `expr PLUS expr PLUS expr`
-- `expr MUL expr MUL expr`
-
-We assume that an ambiguity reported by Menhir is represented with the most concise expression that covers other bigger, complicated expressions containing the same type of ambiguity.
-
-For the grammar $G$, following line in `parser.conflicts` indicate that there are two types of examples that cause shift-reduce conflicts:
-```
-...
+For the grammar $G$, following lines in `parser.conflicts` are used to generate examples.
+```ml
+** Conflict (shift/reduce) in state 12
+** Tokens involved: PLUS MUL
+⋮
 expr MUL expr
          expr . PLUS expr
-...
+⋮
+
+** Conflict (shift/reduce) in state 10
+** Tokens involved: PLUS MUL
+⋮
 expr PLUS expr
           expr . PLUS expr
-...
+⋮
+
+** Conflict (shift/reduce) in state 14
+** Tokens involved: PLUS MUL
+⋮
+IF cond_expr THEN expr ELSE expr 
+                            expr . PLUS expr 
+⋮
+
+** Conflict (shift/reduce) in state 8
+** Tokens involved: PLUS MUL ELSE
+⋮
+IF cond_expr THEN expr 
+                  expr . PLUS expr 
+⋮
+
 ```
 
-Based on the first example, we can create following options for the user:
+That is to say, **9 shift/reduce conflicts** refer to conflicts from the following expressions (which we call `Example ##`):
+1. `expr MUL expr PLUS expr`
+2. `expr PLUS expr MUL expr`
+3. `expr PLUS expr PLUS expr`
+4. `expr MUL expr MUL expr`
+5. `IF cond_expr THEN expr ELSE expr PLUS expr`
+6. `IF cond_expr THEN expr ELSE expr MUL expr`
+7. `IF cond_expr THEN expr PLUS expr`
+8. `IF cond_expr THEN expr MUL expr`
+9. `IF cond_expr THEN IF cond_expr THEN expr ELSE expr`
 
-```
+Here, we assume that an ambiguity reported by Menhir is represented with the most concise expression that covers other bigger, complicated expressions containing the same type of ambiguity.
+
+#### **Examples**
+
+Based on the `Example 01`, we can create following options for the user:
+
+```ml
+(* Example 01 *)
+
      (Option 1)         |      (Option 2)       
                         |                       
         MUL             |         PLUS          
@@ -130,9 +172,24 @@ Based on the first example, we can create following options for the user:
 
 That is, the $G$ contains ambiguities caused by precedence involving `+` and `*`. When there is $n_1 * n_2 + n_3$, it is not sure whether to do perform $n_1 * n_2$ first or $n_2 + n_3$ first. Without specifying precedence, Menhir _arbitrarily_ resolves this conflict, presumably resulting in an incorrect computation of $n_1 * (n_2 + n_3)$. For example, `2*3+4` is evaluated as `Mul(2,Plus(3, 4))`.
 
-Similarly, the following options are generated for the second example:
+Similarly, following options are generated for subseqeuent expressions:
 
+```ml
+(* Example 02 *)
+
+     (Option 1)         |      (Option 2)       
+                        |                       
+        PLUS            |          MUL          
+       /   \            |         /  \          
+     expr  MUL          |      PLUS  expr       
+          /  \          |      /  \             
+       expr  expr       |    expr expr          
 ```
+This example is similar to `Example 01` above, except that `MUL` and `PLUS` are swapped.
+
+```ml
+(* Expression 03 *)
+
      (Option 1)         |      (Option 2)       
                         |                       
         PLUS            |         PLUS          
@@ -142,6 +199,19 @@ Similarly, the following options are generated for the second example:
        expr  expr       |     expr expr          
 ```
 This refers to the associativity of `+` operator. When there is $n_1 + n_2 + n_3$, it is not sure whether to do perform $n_1 + n_2$ first or $n_2 + n_3$ first. As in the earlier example, Menhir _arbitrarily_ resolves this conflict, with the right associativity of $n_1 + (n_2 + n_3)$.
+
+```ml
+(* Expression 04 *)
+
+     (Option 1)         |      (Option 2)       
+                        |                       
+         MUL            |          MUL          
+        /  \            |         /  \          
+     expr  MUL          |        MUL expr       
+          /  \          |       /  \             
+       expr  expr       |     expr expr          
+```
+This example is similar to `Example 03` above, except that it involes `MUL` instead of `PLUS`.
 
 
 ### Step 4. The user selects an example
