@@ -40,26 +40,26 @@ P   = { C       -> B                    ;
 
 The grammar $G$ is specified in the [`parser.mly`](https://github.com/yunjeong-lee/cfg-ta/blob/main/parser.mly):
 - $V$ refers to `exp` and `cond_exp`,
-- $\Sigma$ refers to `%token` excluding `EOF` (_i.e._, `INT`, `BOOL`, `PLUS`, `MUL`, `LPAREN`, `RPAREN`, `IF`, `THEN`, and `ELSE`),
+- $\Sigma$ refers to `%token` excluding `EOF` (_i.e._, `INT`, `TRUE`, `FALSE`, `PLUS`, `MUL`, `LPAREN`, `RPAREN`, `IF`, `THEN`, and `ELSE`),
 - $S$ is `exp`, and
 - $P$ is described by the lines below.
 
+<!-- ⋮ -->
 ```ml
 (* parser.mly *)
-cond_expr: BOOL { Ast.Bool $1 }
-
 expr: 
-  | INT  { Ast.Int $1 }
-  | BOOL { Ast.Bool $1 }
-  | expr PLUS expr { Ast.Plus ($1, $3) }
-  | expr MUL expr { Ast.Mul ($1, $3) }
-  | LPAREN expr RPAREN { Ast.Paren $2 }
-  | IF cond_expr THEN expr { Ast.If1 ($2, $4) }
-  | IF cond_expr THEN expr ELSE expr { Ast.If2 ($2, $4, $6) }
+  | INT  { Int $1 }
+  | TRUE { Bool true }
+  | FALSE { Bool false }
+  | expr PLUS expr { Plus ($1, $3) }
+  | expr MUL expr { Mul ($1, $3) }
+  | LPAREN expr RPAREN { Paren $2 }
+  | IF expr THEN expr { If ($2, Then ($4, Else Na)) }
+  | IF expr THEN expr ELSE expr { If ($2, Then ($4, Else $6)) }
   ;
 ```
 
-In our implementation, `Converter.mly_to_cfg` extracts relevant lines -- such as the lines above -- from the `parser.mly` and coverts to its corresponding CFG. Running the project with the above grammar results in the shift/reduce conflicts:
+In our implementation, `Converter.mly_to_cfg` extracts relevant lines -- _i.e._, the above lines -- from the `parser.mly` and coverts to its corresponding CFG. Running the project with the above grammar results in the shift/reduce conflicts:
 
 ```console
 $ dune exec ./main.exe
@@ -79,22 +79,21 @@ $A$ is defined as a tuple $(Q, F, S, \Delta)$ where
 
 Note that this is a top-down automata where the $A$ accepts a tree $t$ if it starts from a root state in $S$ and expanding downward can construct the tree $t$.
 
-$Q$ corresponds to $V$ of $G$, added with `ϵ`. $F$ is defined based on the $\Sigma$ of $G$, where each of its arity is computed based on the number of `expr`s in respective production rule. $S$ refers to the first `expr` that appears in the productions. For our toy language, initial TA $A$ is defined with the following tuple:
+$Q$ (set of states) corresponds to $V$ (set of non-terminals) of $G$, added with `ϵ`. $F$ (alphabet) is defined based on the $\Sigma$ (set of terminals) of $G$, where each of its arity is computed based on the number of `expr`s in respective production rule. $S$ (set of root states) refers to the first `expr` that appears in the productions. For our toy language, initial TA $A$ is defined with the following tuple:
 
 ```
 A  := (Q, F, S, Δ)
 
-Q   = { E, C, ϵ }
+Q   = { E, ϵ }
 F   = { <+, 2>, <*, 2>, <(), 1>, <N, 1>, <B, 1>, <IF1, 2>, <IF2, 3>, <ϵ, 1> }
 S   = { E }
-Δ   = { C ->_B ϵ        ;
-        E ->_N ϵ        ;
+Δ   = { E ->_N ϵ        ;
         E ->_B ϵ        ;
         E ->_+ E E      ;
         E ->_* E E      ;
         E ->_() E       ;
-        E ->_IF1 C E    ;
-        E ->_IF2 C E E  }
+        E ->_IF1 E E    ;
+        E ->_IF2 E E E  }
 ```
 
 <!-- As noted in [[1]](#1), TRE that corresponds to the above TA is written as follows:
@@ -107,7 +106,7 @@ TRE :
 
 ### Step 3. Generate examples based on conflict(s) in the language
 
-In the process of designing a lgnauge, ambiguities in the grammar are identified and warned by the parser generator. In case of `myLang`, the [Menhir parser generator](http://gallium.inria.fr/~fpottier/menhir/manual.html) provides explanations about conflicts in the `parser.conflicts` file. Note that the file is located in the `_build/default/` directory upon compilation. If there are no conflicts in the grammar, no `parser.conflicts` file will be generated upon compilation. 
+In the process of designing a language, ambiguities in the grammar are identified and warned by the parser generator. In case of `myLang`, the [Menhir parser generator](http://gallium.inria.fr/~fpottier/menhir/manual.html) provides explanations about conflicts in the `parser.conflicts` file. Note that the file is located in the `_build/default/` directory upon compilation. If there are no conflicts in the grammar, no `parser.conflicts` file will be generated upon compilation. 
 
 For the grammar $G$, following lines in `parser.conflicts` are used to generate examples.
 ```ml
@@ -128,14 +127,14 @@ expr PLUS expr
 ** Conflict (shift/reduce) in state 14
 ** Tokens involved: PLUS MUL
 ⋮
-IF cond_expr THEN expr ELSE expr 
+IF expr THEN expr ELSE expr 
                             expr . PLUS expr 
 ⋮
 
 ** Conflict (shift/reduce) in state 8
 ** Tokens involved: PLUS MUL ELSE
 ⋮
-IF cond_expr THEN expr 
+IF expr THEN expr 
                   expr . PLUS expr 
 ⋮
 
@@ -146,11 +145,11 @@ That is to say, **9 shift/reduce conflicts** refer to conflicts from the followi
 2. `expr PLUS expr MUL expr`
 3. `expr PLUS expr PLUS expr`
 4. `expr MUL expr MUL expr`
-5. `IF cond_expr THEN expr ELSE expr PLUS expr`
-6. `IF cond_expr THEN expr ELSE expr MUL expr`
-7. `IF cond_expr THEN expr PLUS expr`
-8. `IF cond_expr THEN expr MUL expr`
-9. `IF cond_expr THEN IF cond_expr THEN expr ELSE expr`
+5. `IF expr THEN expr ELSE expr PLUS expr`
+6. `IF expr THEN expr ELSE expr MUL expr`
+7. `IF expr THEN expr PLUS expr`
+8. `IF expr THEN expr MUL expr`
+9. `IF expr THEN IF expr THEN expr ELSE expr`<sup>[i](#001)</sup> 
 
 Here, we assume that an ambiguity reported by Menhir is represented with the most concise expression that covers other bigger, complicated expressions containing the same type of ambiguity.
 
@@ -170,7 +169,7 @@ Based on the `Example 01`, we can create following options for the user:
        expr  expr       |    expr expr          
 ```
 
-That is, the $G$ contains ambiguities caused by precedence involving `+` and `*`. When there is $n_1 * n_2 + n_3$, it is not sure whether to do perform $n_1 * n_2$ first or $n_2 + n_3$ first. Without specifying precedence, Menhir _arbitrarily_ resolves this conflict, presumably resulting in an incorrect computation of $n_1 * (n_2 + n_3)$. For example, `2*3+4` is evaluated as `Mul(2,Plus(3, 4))`.
+That is, the $G$ contains ambiguities caused by precedence involving `+` and `*`. When there is `expr * expr + expr`, it is not sure whether to do perform `expr * expr` first or `expr + expr` first. Without specifying precedence, Menhir _arbitrarily_ resolves this conflict, presumably resulting in an incorrect computation of `expr * (expr + expr)`. For example, `2 * 3 + 4` is evaluated as `Mul(2,Plus(3, 4))`.
 
 Similarly, following options are generated for subseqeuent expressions:
 
@@ -206,6 +205,19 @@ This refers to the associativity of `+` operator. When there is $n_1 + n_2 + n_3
      (Option 1)         |      (Option 2)       
                         |                       
          MUL            |          MUL          
+        /  \            |         /  \          
+     expr  MUL          |        MUL expr       
+          /  \          |       /  \             
+       expr  expr       |     expr expr          
+```
+This example is similar to `Example 03` above, except that it involes `MUL` instead of `PLUS`.
+
+```ml
+(* Expression 05 *)
+
+     (Option 1)         |      (Option 2)       
+                        |                       
+         IF             |          MUL          
         /  \            |         /  \          
      expr  MUL          |        MUL expr       
           /  \          |       /  \             
@@ -319,13 +331,15 @@ _(TODO: mention how this CFG gets converted to a new .mly file)_
 _(TODO: include further example to illustrate a situation where there are multiple conflicts - e.g., dangling else, etc.)_
 
 
-### References
+## References
 
 <a id="1">[1]</a>:
 Adams, M. D., & Might, M. (2017). Restricting grammars with tree automata. Proceedings of the ACM on Programming Languages, 1(OOPSLA), 1-25. https://doi.org/10.1145/3133906.
 
 
-
+## Footnotes
+<a id="001">i</a>:
+This dangling-else example is not obvious from the `parser.conflicts` file. Presumably, this has to do with how Menhir -- a LR(1) parser generator -- identifies shift/reduce conflicts.
 
 
 
