@@ -47,15 +47,23 @@ The grammar $G$ is specified in the [`parser.mly`](https://github.com/yunjeong-l
 <!-- ⋮ -->
 ```ml
 (* parser.mly *)
-expr: 
-  | INT  { Int $1 }
+%start program
+%%
+
+program : expr EOF { $1 };
+
+cond_expr:
   | TRUE { Bool true }
   | FALSE { Bool false }
+  ;
+
+expr:
+  | INT  { Int $1 }
   | expr PLUS expr { Plus ($1, $3) }
   | expr MUL expr { Mul ($1, $3) }
   | LPAREN expr RPAREN { Paren $2 }
-  | IF expr THEN expr { If ($2, Then ($4, Else Na)) }
-  | IF expr THEN expr ELSE expr { If ($2, Then ($4, Else $6)) }
+  | IF cond_expr THEN expr { If ($2, Then ($4, Else Na)) }
+  | IF cond_expr THEN expr ELSE expr { If ($2, Then ($4, Else $6)) }
   ;
 ```
 
@@ -187,7 +195,7 @@ Similarly, following options are generated for subseqeuent expressions:
 This example is similar to `Example 01` above, except that `MUL` and `PLUS` are swapped.
 
 ```ml
-(* Expression 03 *)
+(* Example 03 *)
 
      (Option 1)         |      (Option 2)       
                         |                       
@@ -200,7 +208,7 @@ This example is similar to `Example 01` above, except that `MUL` and `PLUS` are 
 This refers to the associativity of `+` operator. When there is $n_1 + n_2 + n_3$, it is not sure whether to do perform $n_1 + n_2$ first or $n_2 + n_3$ first. As in the earlier example, Menhir _arbitrarily_ resolves this conflict, with the right associativity of $n_1 + (n_2 + n_3)$.
 
 ```ml
-(* Expression 04 *)
+(* Example 04 *)
 
      (Option 1)         |      (Option 2)       
                         |                       
@@ -213,16 +221,19 @@ This refers to the associativity of `+` operator. When there is $n_1 + n_2 + n_3
 This example is similar to `Example 03` above, except that it involes `MUL` instead of `PLUS`.
 
 ```ml
-(* Expression 05 *)
+(* Example 05 *)
 
-     (Option 1)         |      (Option 2)       
-                        |                       
-         IF             |          MUL          
-        /  \            |         /  \          
-     expr  MUL          |        MUL expr       
-          /  \          |       /  \             
-       expr  expr       |     expr expr          
+             (Option 1)                     |              (Option 2)       
+                                            |                       
+                PLUS                        |                  IF      
+               /    \                       |               /  |  \         
+              IF     expr                   |           cexpr expr PLUS      
+            /  |  \                         |                      /  \             
+        cexpr expr expr                     |                    expr expr
+                                            |
+  (IF cexpr THEN expr ELSE expr) PLUS expr  |     IF cexpr THEN expr ELSE (expr PLUS expr)
 ```
+
 This example is similar to `Example 03` above, except that it involes `MUL` instead of `PLUS`.
 
 
